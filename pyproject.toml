@@ -9,6 +9,7 @@ authors = [
 requires-python = ">=3.12"
 dependencies = [
     "duckdb==1.5.5",
+    "fastapi>=0.165.0",
     "numpy==2.5.2",
     "pandas==3.0.5",
     "phoenix>=0.9.1",
@@ -20,6 +21,7 @@ dependencies = [
     "scipy==1.18.1",
     "sqlalchemy==2.0.52",
     "tqdm==4.70.0",
+    "uvicorn>=0.55.0",
 ]
 
 [project.scripts]
@@ -28,3 +30,6 @@ nutriscope = "nutriscope:main"
 [build-system]
 requires = ["uv_build>=0.13.7,<0.14.0"]
 build-backend = "uv_build"
+
+[tool.uv]
+package = false
