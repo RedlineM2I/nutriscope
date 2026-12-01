@@ -134,12 +134,12 @@ CREATE TABLE products_additives
 );
 
 -- ============================================================
--- Nutrition (one product has several nutrient rows)
+-- Nutrition (exactly one row per product: product_id is the primary key)
 -- ============================================================
 
 CREATE TABLE nutritional_values
 (
-    product_id          INTEGER REFERENCES products (id),
+    product_id          INTEGER PRIMARY KEY REFERENCES products (id),
     energy_kcal_100g    FLOAT,
     fat_100g            FLOAT,
     saturated_fat_100g  FLOAT,
@@ -180,3 +180,5 @@ CREATE TABLE images
     type       VARCHAR,
     language     VARCHAR
 );
+
+CREATE INDEX images_product_id_idx ON images (product_id);
