@@ -18,8 +18,10 @@ dependencies = [
     "pyarrow==25.0.1",
     "pytest==9.1.1",
     "python-dotenv==1.2.3",
+    "requests>=2.34.2",
     "scipy==1.18.1",
     "sqlalchemy==2.0.52",
+    "streamlit>=1.68.0",
     "tqdm==4.70.0",
     "uvicorn>=0.55.0",
 ]

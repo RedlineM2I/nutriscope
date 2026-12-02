@@ -71,6 +71,8 @@ Je me suis trop reposé sur l'IA jusqu'ici : le code est devenu plus complexe qu
 | scikit-learn, imbalanced-learn (`requirements-notebooks.txt`) | pipeline, modèles, validation croisée, métriques du modèle Nutri-Score |
 | fastapi | framework de l'API (`src/api/`) : routes, validation des entrées, génération de la doc Swagger |
 | uvicorn | serveur ASGI qui lance l'API et reçoit les requêtes HTTP (`uv run uvicorn src.api.main:app`) |
+| streamlit | application de démonstration (TP 24) : interface web écrite en Python, branchée uniquement sur l'API |
+| requests | client HTTP de l'appli Streamlit : c'est par lui seul que l'appli parle à l'API |
 
 Le projet est **en cours** : d'autres briques arriveront (visualisation, deep learning, API…).
 Toute nouvelle dépendance doit être justifiée et ajoutée ici avec son rôle.
