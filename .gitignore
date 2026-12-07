@@ -223,3 +223,9 @@ src/drafts
 docs/data/registre_hypotheses.csv
 notebooks/figures
 docs/annexes/data/echantillon_france.csv
+
+# Added by px setup — local Phoenix credentials
+.env.phoenix
+
+# Added by px setup — local Phoenix credentials
+.px/
