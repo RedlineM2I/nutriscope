@@ -215,6 +215,7 @@ data/*.parquet
 data/*.mp3
 data/export*.parquet
 data/export
+data/*
 
 # Notebooks de brouillon
 notebooks/drafts/
