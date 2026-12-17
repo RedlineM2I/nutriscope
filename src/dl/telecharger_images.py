@@ -1,7 +1,7 @@
 """Télécharge les photos du TP 17 depuis le bucket public Open Food Facts.
 
     python telecharger_images.py --liste
-    python telecharger_images.py --rayons sodas yaourts biscuits cereales pizzas chocolats
+    python telecharger_images.py --rayons jus yaourts biscuits pizzas fromages charcuteries
 
 Écrit data/images/<rayon>/<code>.jpg (version 400 px). Relancer le script ne retélécharge
 que ce qui manque. Photos : CC BY-SA, contributeurs Open Food Facts.
