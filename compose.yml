@@ -1,0 +1,213 @@
+# Architecture NutriScope : un conteneur par service, tous sur le réseau nutriscope_net.
+#
+# Ports : entre conteneurs, chaque service est joint par son nom et son port PAR DÉFAUT
+# (réseau nutriscope_net). On ne publie un port vers le PC (« ports: ») que si on en a
+# besoin depuis Windows, et seulement sur 127.0.0.1 (pas accessible depuis le réseau local).
+# Le port hôte est différent du port par défaut : évite les conflits avec les logiciels
+# installés sur Windows et montre bien qu'il s'agit du port publié.
+#
+#   Service    Logiciel      Port par défaut   Port hôte          Depuis un autre conteneur
+#   db         PostgreSQL    5432              non publié         db:5432
+#   vector     ChromaDB      8000              non publié         http://vector:8000
+#   llm        Ollama        11434             non publié         http://llm:11434
+#   api        FastAPI       8000 (uvicorn)    127.0.0.1:8100     http://api:8000
+#   phoenix    Phoenix       6006 (UI + OTLP)  127.0.0.1:6100     http://phoenix:6006
+#
+# pipeline (préparation des données) n'a pas de port : c'est un client de db, lancé à la demande.
+# À venir : app (nginx).
+
+services:
+  db:
+    image: postgres:17
+    container_name: nutriscope-db
+    # Mêmes variables POSTGRES_* que src/db_psql/connection.py : un seul .env pour les deux.
+    env_file: .env
+    # Port par défaut de PostgreSQL : 5432. Non publié : la base n'est jointe que par le
+    # réseau Docker (api et pipeline, sur db:5432).
+    # Pour l'ouvrir ponctuellement depuis Windows (DBeaver…) : ports: ["127.0.0.1:5500:5432"].
+    # Volume nommé : les données survivent à la suppression du conteneur.
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    networks:
+      - nutriscope_net
+    # "running" ne veut pas dire "prêt" : pg_isready vérifie que Postgres accepte les connexions.
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      retries: 5
+
+  # Base vectorielle pour le RAG (choisie à la place de pgvector).
+  vector:
+    # Version figée : le client Python chromadb de l'API doit rester compatible.
+    image: chromadb/chroma:1.5.9
+    container_name: nutriscope-vector
+    # Port par défaut de ChromaDB : 8000. Non publié : seule l'API l'utilise (http://vector:8000).
+    # Pour y accéder depuis Windows (notebook), ajouter : ports: ["127.0.0.1:8200:8000"].
+    # /data : dossier de persistance défini dans /config.yaml de l'image.
+    volumes:
+      - vector_data:/data
+    networks:
+      - nutriscope_net
+    # Pas de healthcheck : l'image ne contient ni curl ni python pour tester le serveur.
+
+  llm:
+    image: ollama/ollama
+    container_name: nutriscope-llm
+    # Pas d'env_file : Ollama n'a pas besoin des identifiants de la base (moindre privilège).
+    # Port par défaut d'Ollama : 11434. Non publié : seule l'API l'utilise (http://llm:11434).
+    # Pour tester depuis le PC : docker compose exec llm ollama run <modèle> "question".
+    # Les modèles (plusieurs Go) survivent à la recréation du conteneur.
+    volumes:
+      - ollama_models:/root/.ollama
+    networks:
+      - nutriscope_net
+    # "ollama list" ne répond que si le serveur Ollama est prêt.
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      retries: 5
+
+  # Service « one-shot » : télécharge le modèle s'il manque, puis s'arrête (Exited 0).
+  llm-init:
+    image: ollama/ollama
+    container_name: nutriscope-llm-init
+    # Le client ollama parle au serveur du service llm : le modèle va dans son volume.
+    environment:
+      - OLLAMA_HOST=llm:11434
+    # "ollama show" réussit si le modèle est déjà là ; sinon (||) on le télécharge.
+    # ${LLM_MODEL} est remplacé par Compose à partir du .env (erreur claire s'il manque).
+    entrypoint: ["/bin/sh", "-c", "ollama show ${LLM_MODEL:?LLM_MODEL manquant dans .env} > /dev/null 2>&1 || ollama pull ${LLM_MODEL}"]
+    depends_on:
+      llm:
+        condition: service_healthy
+    networks:
+      - nutriscope_net
+
+  # Observabilité du LLM : reçoit les traces envoyées par l'API et les affiche (interface web).
+  phoenix:
+    # Version figée, comme pour Chroma : pas de mise à jour surprise.
+    image: arizephoenix/phoenix:version-22.1.0
+    container_name: nutriscope-phoenix
+    # Pas d'env_file : Phoenix n'a pas besoin des identifiants de la base (moindre privilège).
+    # Authentification activée d'office (le conteneur n'écoute pas que sur localhost) :
+    # compte admin@localhost / admin, mot de passe à changer à la 1re connexion.
+    # PHOENIX_ADMIN_SECRET sert uniquement à phoenix et phoenix-init (création automatique
+    # d'une clé API système pour l'API + accès Swagger admin). La clé de signature est générée
+    # une fois et gardée dans phoenix.db (volume) : les clés API survivent aux redémarrages.
+    # Phoenix stocke ses traces (SQLite) dans ce dossier, branché sur le volume.
+    environment:
+      - PHOENIX_WORKING_DIR=/mnt/data
+      - PHOENIX_SECRET=${PHOENIX_SECRET:?PHOENIX_SECRET manquant dans .env}
+      - PHOENIX_ADMIN_SECRET=${PHOENIX_ADMIN_SECRET:?PHOENIX_ADMIN_SECRET manquant dans .env}
+    # Port par défaut de Phoenix : 6006 (interface web + réception des traces en HTTP),
+    # Publié sur 127.0.0.1:6100 pour ouvrir l'interface : http://localhost:6100.
+    # Le port 4317 (traces en gRPC) n'est pas publié : l'API envoie en HTTP par le réseau Docker.
+    ports:
+      - "127.0.0.1:6100:6006"
+    # Les traces survivent à la recréation du conteneur.
+    volumes:
+      - phoenix_data:/mnt/data
+    networks:
+      - nutriscope_net
+    # L'image n'a pas curl mais contient python3.13 : on teste la route /healthz.
+    healthcheck:
+      test: ["CMD", "python3.13", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:6006/healthz')"]
+      interval: 10s
+      retries: 5
+
+  # Service « one-shot » : crée une clé API système Phoenix si elle manque (ou n'est plus
+  # valide), puis s'arrête (Exited 0). La clé est écrite dans le volume phoenix_api_key (pour
+  # l'API Docker) et synchronisée dans .env (pour les scripts locaux hors Docker).
+  phoenix-init:
+    image: python:3.12-slim
+    container_name: nutriscope-phoenix-init
+    environment:
+      - PHOENIX_URL=http://phoenix:6006
+      - PHOENIX_ADMIN_SECRET=${PHOENIX_ADMIN_SECRET:?PHOENIX_ADMIN_SECRET manquant dans .env}
+      - HOST_ENV_FILE=/host/.env
+    volumes:
+      - ./scripts/phoenix_init.py:/init.py:ro
+      - phoenix_api_key:/secrets
+      - ./.env:/host/.env
+    entrypoint: ["python", "/init.py"]
+    depends_on:
+      phoenix:
+        condition: service_healthy
+    networks:
+      - nutriscope_net
+
+  api:
+    # Notre propre image, construite à partir de api/Dockerfile.
+    build: ./api
+    image: nutriscope-api
+    container_name: nutriscope-api
+    # Pas d'env_file : on ne passe que les variables utiles à l'API (moindre privilège :
+    # l'API ne reçoit pas PHOENIX_ADMIN_SECRET). La clé système Phoenix arrive via /run/secrets.
+    environment:
+      - POSTGRES_HOST=${POSTGRES_HOST}
+      - POSTGRES_PORT=${POSTGRES_PORT}
+      - POSTGRES_DB=${POSTGRES_DB}
+      - POSTGRES_USER=${POSTGRES_USER}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      - LLM_MODEL=${LLM_MODEL}
+      - LLM_THINK=${LLM_THINK}
+      - OLLAMA_URL=http://llm:11434
+      - CHROMA_HOST=vector
+      - CHROMA_PORT=8000
+      - PHOENIX_COLLECTOR_ENDPOINT=http://phoenix:6006
+    volumes:
+      - phoenix_api_key:/run/secrets:ro
+    # Port par défaut d'uvicorn : 8000 (pris sur le PC). Publié sur 127.0.0.1:8100 pour /docs
+    # pendant le développement ; plus tard, le front y accèdera par le réseau Docker.
+    ports:
+      - "127.0.0.1:8100:8000"
+    # L'API démarre quand la base est prête, le modèle téléchargé et la clé Phoenix générée.
+    depends_on:
+      db:
+        condition: service_healthy
+      vector:
+        condition: service_started
+      llm-init:
+        condition: service_completed_successfully
+      phoenix-init:
+        condition: service_completed_successfully
+    networks:
+      - nutriscope_net
+    # L'image python n'a pas curl : on teste la route /health avec python lui-même.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      retries: 5
+
+  # Préparation des données, lancée à la demande (pas par "docker compose up") :
+  #   docker compose run --rm pipeline --load_database
+  pipeline:
+    build:
+      # Contexte = racine du dépôt, pour copier src/ et requirements.txt (voir .dockerignore).
+      context: .
+      dockerfile: pipeline.Dockerfile
+    image: nutriscope-pipeline
+    # Profil : le service est ignoré par "docker compose up", sinon il relancerait le pipeline.
+    profiles: ["pipeline"]
+    env_file: .env
+    # Dossiers partagés avec Windows (bind mounts) : les données restent visibles pour les
+    # notebooks, et le rapport de nettoyage régénéré par --clean arrive dans docs/data/.
+    volumes:
+      - ./data:/nutriscope/data
+      - ./docs/data:/nutriscope/docs/data
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - nutriscope_net
+
+volumes:
+  pg_data:
+  vector_data:
+  ollama_models:
+  phoenix_data:
+  phoenix_api_key:
+
+networks:
+  nutriscope_net:
+    driver: bridge
